@@ -1,4 +1,4 @@
-name: Continuous IQ Play (5 Bots)
+name: Continuous IQ Play (10 Bots)
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        bot_number: [1, 2, 3, 4, 5]
+        bot_number: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -32,5 +32,5 @@ jobs:
           CHEST_NO: ${{ secrets.CHEST_NO }}
           BOT_NUM: ${{ matrix.bot_number }}
         run: |
-          sleep $(( ${{ matrix.bot_number }} * 4 ))
+          sleep $(( ${{ matrix.bot_number }} * 3 ))
           python -u bot.py
