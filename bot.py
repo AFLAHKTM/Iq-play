@@ -59,14 +59,18 @@ def run_automation():
 
         while (time.time() - start_time) < max_duration:
             try:
-                page_text = page.inner_text("body")
+                page_text_raw = page.inner_text("body")
+                page_text = page_text_raw.upper()
 
-                # ഗെയിം സ്ക്രീനിൽ അല്ലെങ്കിൽ (MEMORIZE / RECALL NOW ഇല്ലെങ്കിൽ) 'IQ Play' ടാബിൽ പോയി ഗെയിം തുടങ്ങുന്നു
-                if "MEMORIZE" not in page_text and "RECALL NOW" not in page_text:
-                    if "Start 60s IQ Run" not in page_text and "Play Again" not in page_text:
+                # ഗെയിം സ്ക്രീനിൽ അല്ലെങ്കിൽ (MEMORIZE / RECALL / SCORE / STREAK ഇല്ലെങ്കിൽ)
+                is_in_game = ("MEMORIZE" in page_text) or ("RECALL" in page_text) or ("STREAK" in page_text and "LVL" in page_text)
+
+                if not is_in_game:
+                    if "START 60S IQ RUN" not in page_text and "PLAY AGAIN" not in page_text:
                         force_click_text(page, ["IQ Play"])
                         time.sleep(1)
-                        page_text = page.inner_text("body")
+                        page_text_raw = page.inner_text("body")
+                        page_text = page_text_raw.upper()
 
                     restart_keywords = [
                         "Start 60s IQ Run", "Play Again", "Run Again", 
@@ -76,51 +80,46 @@ def run_automation():
                     if started:
                         memorized_indices = []
                         print(f"Started / Restarted 60s IQ Run via: '{started}'", flush=True)
-                        time.sleep(1.2)
+                        time.sleep(1.0)
                         continue
 
-                # ഘട്ടം A: MEMORIZE
-                if "MEMORIZE" in page_text:
-                    # സ്ക്രീനിലെ എല്ലാ കള്ളികളും അവയുടെ നിറവും പരിശോധിക്കുന്നു
+                # ഘട്ടം A: MEMORIZE (തിളങ്ങുന്ന കള്ളികൾ കണ്ടുപിടിച്ച് ഓർത്തുവെക്കുന്നു)
+                if "MEMORIZE" in page_text or "LOCK THE NEON" in page_text:
                     grid_info = page.evaluate("""() => {
                         const allEls = Array.from(document.querySelectorAll('div, button'));
                         const candidates = allEls.filter(el => {
                             const rect = el.getBoundingClientRect();
                             return rect.width >= 30 && rect.width <= 180 && 
                                    Math.abs(rect.width - rect.height) < 20 &&
-                                   rect.top > 150 && rect.bottom < 750 &&
+                                   rect.top > 150 && rect.bottom < 780 &&
                                    el.children.length <= 2;
                         });
                         
-                        const details = candidates.map((el, i) => {
+                        return candidates.map((el, i) => {
                             const st = window.getComputedStyle(el);
                             return {
                                 idx: i,
                                 bg: st.backgroundColor,
-                                border: st.borderColor,
                                 shadow: st.boxShadow !== 'none' ? 'yes' : 'no',
                                 cls: (el.className || '').toString().slice(0, 40)
                             };
                         });
-                        return details;
                     }""")
 
                     if grid_info:
-                        # വ്യത്യസ്ത നിറമുള്ള (തിളങ്ങുന്ന) കള്ളികൾ കണ്ടെത്തുന്നു
                         lit = [d['idx'] for d in grid_info if '158, 240, 0' in d['bg'] or '158,240,0' in d['bg'] or d['shadow'] == 'yes' or '9ef000' in d['cls'].lower()]
                         if lit and memorized_indices != lit:
                             memorized_indices = lit
                             print(f"Memorized ({len(lit)}/{len(grid_info)}): {lit}", flush=True)
-                        elif not lit and time.time() - last_status_time > 5:
-                            # തിളങ്ങുന്നവ കണ്ടെത്താനായില്ലെങ്കിൽ ആദ്യ 3 കള്ളികളുടെ നിറം ലോഗിൽ കാണിക്കുന്നു
+                        elif not lit and time.time() - last_status_time > 4:
                             print(f"DEBUG Grid ({len(grid_info)} tiles): {grid_info[:3]}", flush=True)
                             last_status_time = time.time()
                     
                     time.sleep(0.15)
                     continue
 
-                # ഘട്ടം B: RECALL NOW
-                if "RECALL NOW" in page_text and memorized_indices:
+                # ഘട്ടം B: RECALL NOW (ഓർത്തുവെച്ച കള്ളികളിൽ ക്ലിക്ക് ചെയ്യുന്നു)
+                if ("RECALL" in page_text or "TAP ALL" in page_text) and memorized_indices:
                     print(f"Recalling: {memorized_indices}", flush=True)
                     for idx in memorized_indices:
                         page.evaluate("""(targetIdx) => {
@@ -129,7 +128,7 @@ def run_automation():
                                 const rect = el.getBoundingClientRect();
                                 return rect.width >= 30 && rect.width <= 180 && 
                                        Math.abs(rect.width - rect.height) < 20 &&
-                                       rect.top > 150 && rect.bottom < 750 &&
+                                       rect.top > 150 && rect.bottom < 780 &&
                                        el.children.length <= 2;
                             });
                             if (candidates[targetIdx]) {
@@ -142,7 +141,13 @@ def run_automation():
                     time.sleep(0.6)
                     continue
 
-                time.sleep(0.3)
+                # ഗെയിമിൽ ആയിരുന്നിട്ടും മറ്റൊന്നും നടന്നില്ലെങ്കിൽ സ്ക്രീനിലെ വാക്ക് ലോഗിൽ കാണിക്കുന്നു
+                if time.time() - last_status_time > 5:
+                    short_txt = page_text_raw[:100].replace("\n", " ")
+                    print(f"In-game status: {short_txt}", flush=True)
+                    last_status_time = time.time()
+
+                time.sleep(0.2)
 
             except Exception as e:
                 print("Loop error:", e, flush=True)
