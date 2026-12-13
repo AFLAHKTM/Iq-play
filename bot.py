@@ -5,7 +5,6 @@ USER_ID = "AA13J169"
 URL = "https://art-alive-member.vercel.app/"
 
 def force_click_text(page, text_list):
-    """പേജിൽ നൽകിയിട്ടുള്ള വാക്കുകളുള്ള ബട്ടൺ/ടെക്സ്റ്റ് സ്ക്രോൾ ചെയ്തും JavaScript വഴിയും ക്ലിക്ക് ചെയ്യുന്നു"""
     return page.evaluate("""(texts) => {
         const elements = Array.from(document.querySelectorAll('button, a, div[role="button"], span'));
         for (const t of texts) {
@@ -52,9 +51,9 @@ def run_automation():
         print(f"Clicked tab: {iq_clicked}", flush=True)
         page.wait_for_timeout(2500)
 
-        # 3. 60 സെക്കൻഡ് കഴിയുമ്പോഴെല്ലാം വീണ്ടും റീസ്റ്റാർട്ട് ചെയ്ത് 5 മണിക്കൂർ കളിക്കാനുള്ള ലൂപ്പ്
+        # 3. ഗെയിം ലൂപ്പ്
         start_time = time.time()
-        max_duration = 5 * 60 * 60  # 5 hours
+        max_duration = 5 * 60 * 60
         memorized_indices = []
         last_status_time = 0
 
@@ -62,17 +61,16 @@ def run_automation():
             try:
                 page_text = page.inner_text("body")
 
-                # ഗെയിം നടക്കുന്നില്ലെങ്കിൽ (തുടക്കത്തിലോ അല്ലെങ്കിൽ 60 സെക്കൻഡ് കഴിഞ്ഞുള്ള റിസൾട്ട് പേജിലോ ആണെങ്കിൽ)
+                # ഗെയിം സ്ക്രീനിൽ അല്ലെങ്കിൽ (MEMORIZE / RECALL NOW ഇല്ലെങ്കിൽ) 'IQ Play' ടാബിൽ പോയി ഗെയിം തുടങ്ങുന്നു
                 if "MEMORIZE" not in page_text and "RECALL NOW" not in page_text:
-                    # 60s കഴിഞ്ഞാൽ വരാൻ സാധ്യതയുള്ള എല്ലാ റീസ്റ്റാർട്ട് ബട്ടണുകളും പരിശോധിക്കുന്നു
+                    if "Start 60s IQ Run" not in page_text and "Play Again" not in page_text:
+                        force_click_text(page, ["IQ Play"])
+                        time.sleep(1)
+                        page_text = page.inner_text("body")
+
                     restart_keywords = [
-                        "Start 60s IQ Run", 
-                        "Play Again", 
-                        "Run Again", 
-                        "Try Again", 
-                        "Restart", 
-                        "New Run", 
-                        "Start"
+                        "Start 60s IQ Run", "Play Again", "Run Again", 
+                        "Try Again", "Restart", "New Run", "Start"
                     ]
                     started = force_click_text(page, restart_keywords)
                     if started:
@@ -83,31 +81,40 @@ def run_automation():
 
                 # ഘട്ടം A: MEMORIZE
                 if "MEMORIZE" in page_text:
-                    lit_tiles = page.evaluate("""() => {
-                        const allDivs = Array.from(document.querySelectorAll('div, button'));
-                        const tiles = allDivs.filter(el => {
+                    # സ്ക്രീനിലെ എല്ലാ കള്ളികളും അവയുടെ നിറവും പരിശോധിക്കുന്നു
+                    grid_info = page.evaluate("""() => {
+                        const allEls = Array.from(document.querySelectorAll('div, button'));
+                        const candidates = allEls.filter(el => {
                             const rect = el.getBoundingClientRect();
-                            return rect.width > 40 && rect.width < 160 && 
-                                   Math.abs(rect.width - rect.height) < 15 &&
+                            return rect.width >= 30 && rect.width <= 180 && 
+                                   Math.abs(rect.width - rect.height) < 20 &&
+                                   rect.top > 150 && rect.bottom < 750 &&
                                    el.children.length <= 2;
                         });
                         
-                        const lit = [];
-                        tiles.forEach((tile, idx) => {
-                            const bg = window.getComputedStyle(tile).backgroundColor;
-                            const cls = tile.className || '';
-                            if (bg.includes('158, 240, 0') || bg.includes('158,240,0') || 
-                                cls.includes('9EF000') || cls.includes('active') || cls.includes('lit')) {
-                                lit.push(idx);
-                            }
+                        const details = candidates.map((el, i) => {
+                            const st = window.getComputedStyle(el);
+                            return {
+                                idx: i,
+                                bg: st.backgroundColor,
+                                border: st.borderColor,
+                                shadow: st.boxShadow !== 'none' ? 'yes' : 'no',
+                                cls: (el.className || '').toString().slice(0, 40)
+                            };
                         });
-                        return { total: tiles.length, lit: lit };
+                        return details;
                     }""")
 
-                    if lit_tiles and len(lit_tiles['lit']) > 0:
-                        if memorized_indices != lit_tiles['lit']:
-                            memorized_indices = lit_tiles['lit']
-                            print(f"Memorized ({len(memorized_indices)}/{lit_tiles['total']}): {memorized_indices}", flush=True)
+                    if grid_info:
+                        # വ്യത്യസ്ത നിറമുള്ള (തിളങ്ങുന്ന) കള്ളികൾ കണ്ടെത്തുന്നു
+                        lit = [d['idx'] for d in grid_info if '158, 240, 0' in d['bg'] or '158,240,0' in d['bg'] or d['shadow'] == 'yes' or '9ef000' in d['cls'].lower()]
+                        if lit and memorized_indices != lit:
+                            memorized_indices = lit
+                            print(f"Memorized ({len(lit)}/{len(grid_info)}): {lit}", flush=True)
+                        elif not lit and time.time() - last_status_time > 5:
+                            # തിളങ്ങുന്നവ കണ്ടെത്താനായില്ലെങ്കിൽ ആദ്യ 3 കള്ളികളുടെ നിറം ലോഗിൽ കാണിക്കുന്നു
+                            print(f"DEBUG Grid ({len(grid_info)} tiles): {grid_info[:3]}", flush=True)
+                            last_status_time = time.time()
                     
                     time.sleep(0.15)
                     continue
@@ -117,15 +124,16 @@ def run_automation():
                     print(f"Recalling: {memorized_indices}", flush=True)
                     for idx in memorized_indices:
                         page.evaluate("""(targetIdx) => {
-                            const allDivs = Array.from(document.querySelectorAll('div, button'));
-                            const tiles = allDivs.filter(el => {
+                            const allEls = Array.from(document.querySelectorAll('div, button'));
+                            const candidates = allEls.filter(el => {
                                 const rect = el.getBoundingClientRect();
-                                return rect.width > 40 && rect.width < 160 && 
-                                       Math.abs(rect.width - rect.height) < 15 &&
+                                return rect.width >= 30 && rect.width <= 180 && 
+                                       Math.abs(rect.width - rect.height) < 20 &&
+                                       rect.top > 150 && rect.bottom < 750 &&
                                        el.children.length <= 2;
                             });
-                            if (tiles[targetIdx]) {
-                                tiles[targetIdx].click();
+                            if (candidates[targetIdx]) {
+                                candidates[targetIdx].click();
                             }
                         }""", idx)
                         time.sleep(0.08)
@@ -133,12 +141,6 @@ def run_automation():
                     memorized_indices = []
                     time.sleep(0.6)
                     continue
-
-                # ഓരോ 15 സെക്കൻഡിലും നിലവിലെ അവസ്ഥ ലോഗിൽ കാണിക്കുന്നു
-                if time.time() - last_status_time > 15:
-                    short_txt = page_text[:100].replace("\n", " ")
-                    print(f"Status check: {short_txt}", flush=True)
-                    last_status_time = time.time()
 
                 time.sleep(0.3)
 
