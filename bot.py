@@ -5,6 +5,7 @@ USER_ID = "AA13J169"
 URL = "https://art-alive-member.vercel.app/"
 
 def force_click_text(page, text_list):
+    """നൽകിയിട്ടുള്ള വാക്കുകളുള്ള ബട്ടൺ/ടെക്സ്റ്റ് കണ്ടെത്തി ക്ലിക്ക് ചെയ്യുന്നു"""
     return page.evaluate("""(texts) => {
         const elements = Array.from(document.querySelectorAll('button, a, div[role="button"], span'));
         for (const t of texts) {
@@ -37,121 +38,125 @@ def run_automation():
             if input_box.is_visible(timeout=5000):
                 input_box.fill(USER_ID)
                 print(f"Entered Chest No: {USER_ID}", flush=True)
-                time.sleep(1)
+                time.sleep(0.8)
                 clicked = force_click_text(page, ["Open My Portal"])
                 if not clicked:
                     input_box.press("Enter")
-                print(f"Login action triggered: {clicked}", flush=True)
-                page.wait_for_timeout(4000)
+                print(f"Login triggered: {clicked}", flush=True)
+                page.wait_for_timeout(3500)
         except Exception as e:
-            print("Login step note:", e, flush=True)
+            print("Login note:", e, flush=True)
 
         # 2. 'IQ Play' ടാബ് തുറക്കുന്നു
         iq_clicked = force_click_text(page, ["IQ Play"])
-        print(f"Clicked tab: {iq_clicked}", flush=True)
-        page.wait_for_timeout(2500)
+        print(f"Opened tab: {iq_clicked}", flush=True)
+        page.wait_for_timeout(2000)
 
-        # 3. ഗെയിം ലൂപ്പ്
+        # 3. തുടർച്ചയായി 5 മണിക്കൂർ കളിക്കാനുള്ള ലൂപ്പ്
         start_time = time.time()
-        max_duration = 5 * 60 * 60
+        max_duration = 5 * 60 * 60  # 5 hours
         memorized_indices = []
-        last_status_time = 0
+        round_count = 0
 
         while (time.time() - start_time) < max_duration:
             try:
                 page_text_raw = page.inner_text("body")
                 page_text = page_text_raw.upper()
 
-                # ഗെയിം സ്ക്രീനിൽ അല്ലെങ്കിൽ (MEMORIZE / RECALL / SCORE / STREAK ഇല്ലെങ്കിൽ)
-                is_in_game = ("MEMORIZE" in page_text) or ("RECALL" in page_text) or ("STREAK" in page_text and "LVL" in page_text)
+                # ഗെയിം നടക്കുന്നില്ലെങ്കിൽ (തുടക്കത്തിലോ അല്ലെങ്കിൽ 60s കഴിഞ്ഞ് TIME UP സ്ക്രീനിലോ ആണെങ്കിൽ)
+                is_in_game = ("MEMORIZE" in page_text) or ("RECALL NOW" in page_text) or ("MISSED PATTERN" in page_text)
 
                 if not is_in_game:
-                    if "START 60S IQ RUN" not in page_text and "PLAY AGAIN" not in page_text:
+                    # 'Replay 60s' അല്ലെങ്കിൽ 'Start 60s IQ Run' ബട്ടൺ തിരയുന്നു
+                    restart_keywords = ["Replay 60s", "Start 60s IQ Run", "Play Again", "Start"]
+                    started = force_click_text(page, restart_keywords)
+                    
+                    if started:
+                        round_count += 1
+                        memorized_indices = []
+                        print(f"--- Round #{round_count} Started via '{started}' ---", flush=True)
+                        time.sleep(0.8)
+                        continue
+                    else:
+                        # മറ്റേതെങ്കിലും പേജിലാണെങ്കിൽ തിരികെ IQ Play ടാബിലേക്ക് പോകുന്നു
                         force_click_text(page, ["IQ Play"])
                         time.sleep(1)
-                        page_text_raw = page.inner_text("body")
-                        page_text = page_text_raw.upper()
-
-                    restart_keywords = [
-                        "Start 60s IQ Run", "Play Again", "Run Again", 
-                        "Try Again", "Restart", "New Run", "Start"
-                    ]
-                    started = force_click_text(page, restart_keywords)
-                    if started:
-                        memorized_indices = []
-                        print(f"Started / Restarted 60s IQ Run via: '{started}'", flush=True)
-                        time.sleep(1.0)
                         continue
 
-                # ഘട്ടം A: MEMORIZE (തിളങ്ങുന്ന കള്ളികൾ കണ്ടുപിടിച്ച് ഓർത്തുവെക്കുന്നു)
-                if "MEMORIZE" in page_text or "LOCK THE NEON" in page_text:
-                    grid_info = page.evaluate("""() => {
-                        const allEls = Array.from(document.querySelectorAll('div, button'));
-                        const candidates = allEls.filter(el => {
+                # ഘട്ടം A: MEMORIZE (3x3 മുതൽ 6x6 വരെയുള്ള ഗ്രിഡിൽ തിളങ്ങുന്ന കള്ളികൾ കണ്ടെത്തുന്നു)
+                if "MEMORIZE" in page_text:
+                    lit_data = page.evaluate("""() => {
+                        // ഗ്രിഡ് ബോർഡിനുള്ളിലെ കള്ളികൾ മാത്രം കൃത്യമായി എടുക്കുന്നു
+                        const allDivs = Array.from(document.querySelectorAll('div, button'));
+                        const tiles = allDivs.filter(el => {
                             const rect = el.getBoundingClientRect();
-                            return rect.width >= 30 && rect.width <= 180 && 
-                                   Math.abs(rect.width - rect.height) < 20 &&
-                                   rect.top > 150 && rect.bottom < 780 &&
-                                   el.children.length <= 2;
+                            // 3x3 (വലുത്) മുതൽ 6x6 (ചെറുത് ~40px) വരെയുള്ള സമചതുര കള്ളികൾ
+                            return rect.width >= 35 && rect.width <= 130 && 
+                                   Math.abs(rect.width - rect.height) < 10 &&
+                                   rect.top >= 220 && rect.bottom <= 740 &&
+                                   el.children.length <= 1;
                         });
-                        
-                        return candidates.map((el, i) => {
-                            const st = window.getComputedStyle(el);
-                            return {
-                                idx: i,
-                                bg: st.backgroundColor,
-                                shadow: st.boxShadow !== 'none' ? 'yes' : 'no',
-                                cls: (el.className || '').toString().slice(0, 40)
-                            };
+
+                        // ഗ്രിഡ് വലിപ്പം (9, 16, 25, 36) ഉറപ്പാക്കുന്നു
+                        const lit = [];
+                        tiles.forEach((tile, idx) => {
+                            const st = window.getComputedStyle(tile);
+                            const bg = st.backgroundColor;
+                            const cls = (tile.className || '').toString().toLowerCase();
+                            
+                            // പച്ച നിറത്തിൽ (#9EF000 / rgb(158, 240, 0)) തിളങ്ങുന്നവ പരിശോധിക്കുന്നു
+                            // സാധാരണ കള്ളികൾ കടും പച്ച/കറുപ്പ് ആണ്, തിളങ്ങുന്നവയ്ക്ക് high green/red value ഉണ്ടാകും
+                            const rgbMatch = bg.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/);
+                            let isBrightGreen = false;
+                            if (rgbMatch) {
+                                const r = parseInt(rgbMatch[1]);
+                                const g = parseInt(rgbMatch[2]);
+                                if (g > 180 && r > 100) isBrightGreen = true;
+                            }
+
+                            if (isBrightGreen || cls.includes('9ef000') || st.boxShadow.includes('158, 240, 0')) {
+                                lit.push(idx);
+                            }
                         });
+                        return { total: tiles.length, lit: lit };
                     }""")
 
-                    if grid_info:
-                        lit = [d['idx'] for d in grid_info if '158, 240, 0' in d['bg'] or '158,240,0' in d['bg'] or d['shadow'] == 'yes' or '9ef000' in d['cls'].lower()]
-                        if lit and memorized_indices != lit:
-                            memorized_indices = lit
-                            print(f"Memorized ({len(lit)}/{len(grid_info)}): {lit}", flush=True)
-                        elif not lit and time.time() - last_status_time > 4:
-                            print(f"DEBUG Grid ({len(grid_info)} tiles): {grid_info[:3]}", flush=True)
-                            last_status_time = time.time()
+                    if lit_data and len(lit_data['lit']) > 0:
+                        if memorized_indices != lit_data['lit']:
+                            memorized_indices = lit_data['lit']
+                            print(f"Memorized ({len(memorized_indices)}/{lit_data['total']}): {memorized_indices}", flush=True)
                     
-                    time.sleep(0.15)
+                    time.sleep(0.1)
                     continue
 
-                # ഘട്ടം B: RECALL NOW (ഓർത്തുവെച്ച കള്ളികളിൽ ക്ലിക്ക് ചെയ്യുന്നു)
-                if ("RECALL" in page_text or "TAP ALL" in page_text) and memorized_indices:
-                    print(f"Recalling: {memorized_indices}", flush=True)
-                    for idx in memorized_indices:
-                        page.evaluate("""(targetIdx) => {
-                            const allEls = Array.from(document.querySelectorAll('div, button'));
-                            const candidates = allEls.filter(el => {
-                                const rect = el.getBoundingClientRect();
-                                return rect.width >= 30 && rect.width <= 180 && 
-                                       Math.abs(rect.width - rect.height) < 20 &&
-                                       rect.top > 150 && rect.bottom < 780 &&
-                                       el.children.length <= 2;
-                            });
-                            if (candidates[targetIdx]) {
-                                candidates[targetIdx].click();
+                # ഘട്ടം B: RECALL NOW (ഓർത്തുവെച്ച കള്ളികളിൽ വേഗത്തിൽ ക്ലിക്ക് ചെയ്യുന്നു)
+                if "RECALL NOW" in page_text and memorized_indices:
+                    print(f"Recalling {len(memorized_indices)} tiles...", flush=True)
+                    page.evaluate("""(indices) => {
+                        const allDivs = Array.from(document.querySelectorAll('div, button'));
+                        const tiles = allDivs.filter(el => {
+                            const rect = el.getBoundingClientRect();
+                            return rect.width >= 35 && rect.width <= 130 && 
+                                   Math.abs(rect.width - rect.height) < 10 &&
+                                   rect.top >= 220 && rect.bottom <= 740 &&
+                                   el.children.length <= 1;
+                        });
+                        for (const idx of indices) {
+                            if (tiles[idx]) {
+                                tiles[idx].click();
                             }
-                        }""", idx)
-                        time.sleep(0.08)
+                        }
+                    }""", memorized_indices)
                     
                     memorized_indices = []
-                    time.sleep(0.6)
+                    time.sleep(0.45) # അടുത്ത ലെവൽ ലോഡ് ആകാൻ ചെറിയ ഇടവേള
                     continue
 
-                # ഗെയിമിൽ ആയിരുന്നിട്ടും മറ്റൊന്നും നടന്നില്ലെങ്കിൽ സ്ക്രീനിലെ വാക്ക് ലോഗിൽ കാണിക്കുന്നു
-                if time.time() - last_status_time > 5:
-                    short_txt = page_text_raw[:100].replace("\n", " ")
-                    print(f"In-game status: {short_txt}", flush=True)
-                    last_status_time = time.time()
-
-                time.sleep(0.2)
+                time.sleep(0.15)
 
             except Exception as e:
                 print("Loop error:", e, flush=True)
-                time.sleep(2)
+                time.sleep(1.5)
 
         browser.close()
 
