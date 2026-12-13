@@ -1,14 +1,18 @@
-name: Continuous IQ Play
+name: Continuous IQ Play (5 Bots)
 
 on:
   workflow_dispatch:
   schedule:
-    - cron: '0 */5 * * *'  # ഓരോ 5 മണിക്കൂർ കൂടുമ്പോഴും തനിയെ റൺ ആകാൻ
+    - cron: '0 */5 * * *'
 
 jobs:
   run-bot:
     runs-on: ubuntu-latest
     timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        bot_number: [1, 2, 3, 4, 5]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -23,5 +27,10 @@ jobs:
           pip install playwright
           playwright install chromium
 
-      - name: Run IQ Play Bot
-        run: python bot.py
+      - name: Run IQ Play Bot #${{ matrix.bot_number }}
+        env:
+          CHEST_NO: ${{ secrets.CHEST_NO }}
+          BOT_NUM: ${{ matrix.bot_number }}
+        run: |
+          sleep $(( ${{ matrix.bot_number }} * 4 ))
+          python -u bot.py
